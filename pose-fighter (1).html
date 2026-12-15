@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pose Fighter</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap">
+<style>
+  :root{
+    --bg:#14131f; --panel:#1d1b2e; --ink:#f3eee2; --muted:#9b97b3;
+    --me:#f2b134; --foe:#e0457b;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+    font-family:'Chakra Petch',system-ui,sans-serif;overflow:hidden}
+  canvas#scene{position:fixed;inset:0;width:100%;height:100%;display:block}
+
+  #hud{position:fixed;top:0;left:0;right:0;display:flex;gap:24px;padding:16px 20px;pointer-events:none}
+  .bar{flex:1}
+  .bar .name{font-weight:700;font-size:15px;margin-bottom:6px;letter-spacing:.02em}
+  .bar .track{height:18px;background:#0c0b14;border:2px solid #000;transform:skewX(-14deg);overflow:hidden}
+  .bar .fill{height:100%;width:100%;transition:width .18s ease-out}
+  #meBar .fill{background:var(--me)}
+  #foeBar{text-align:right}
+  #foeBar .fill{background:var(--foe);margin-left:auto}
+
+  #toast{position:fixed;top:30%;left:0;right:0;text-align:center;font-weight:700;
+    font-size:clamp(32px,7vw,72px);pointer-events:none;opacity:0;text-shadow:0 4px 0 #000}
+  #toast.show{animation:pop .7s ease-out}
+  @keyframes pop{0%{opacity:0;transform:scale(.6)}20%{opacity:1;transform:scale(1.08)}80%{opacity:1}100%{opacity:0;transform:scale(1)}}
+
+  #cam{position:fixed;right:16px;bottom:16px;width:240px;background:var(--panel);
+    border:2px solid #000;padding:8px;display:none}
+  #camWrap{position:relative;width:100%;aspect-ratio:4/3;background:#000;transform:scaleX(-1)}
+  #camWrap video,#camWrap canvas{position:absolute;inset:0;width:100%;height:100%}
+  #cam label{display:block;font-size:12px;color:var(--muted);margin-top:8px}
+  #cam input{width:100%}
+  #camState{font-size:12px;margin-top:6px}
+
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    background:rgba(10,9,18,.82);padding:20px}
+  .card{width:min(520px,100%);background:var(--panel);border:2px solid #000;padding:28px;
+    box-shadow:8px 8px 0 #000}
+  h1{margin:0 0 6px;font-size:34px;line-height:1.05}
+  p{color:var(--muted);line-height:1.5;margin:8px 0}
+  ul{padding-left:18px;margin:10px 0 18px;line-height:1.7}
+  li b{color:var(--ink)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  button,.file{font:inherit;font-weight:700;padding:12px 18px;border:2px solid #000;cursor:pointer;
+    background:var(--me);color:#1a1405;box-shadow:4px 4px 0 #000}
+  button.alt,.file{background:#3a3656;color:var(--ink)}
+  button:active{transform:translate(2px,2px);box-shadow:2px 2px 0 #000}
+  button:focus-visible,.file:focus-within{outline:3px solid var(--ink);outline-offset:2px}
+  .file input{display:none}
+  #status{font-size:13px;color:var(--muted);min-height:20px;margin-top:12px}
+  #flipBtn{position:fixed;left:16px;bottom:16px;padding:8px 12px;font-size:13px;display:none}
+  .card{max-height:94vh;overflow:auto}
+  @media (max-width:760px), (max-height:520px){
+    #cam{width:132px;right:8px;bottom:8px;padding:5px}
+    #cam label,#camState{font-size:10px}
+    .card{padding:16px}
+    h1{font-size:24px}
+    ul{margin:6px 0 10px;line-height:1.45}
+    #hud{padding:8px 12px;gap:14px}
+    .bar .name{font-size:12px;margin-bottom:3px}
+    .bar .track{height:12px}
+    button,.file{padding:9px 12px;font-size:14px}
+  }
+  @media (prefers-reduced-motion:reduce){#toast.show{animation:none;opacity:1}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="hud">
+  <div class="bar" id="meBar"><div class="name">KAMU</div><div class="track"><div class="fill"></div></div></div>
+  <div class="bar" id="foeBar"><div class="name">LAWAN</div><div class="track"><div class="fill"></div></div></div>
+</div>
+<div id="toast"></div>
+<button id="flipBtn" class="alt">Putar arah model</button>
+
+<div id="cam">
+  <div id="camWrap"><video id="video" playsinline muted></video><canvas id="skel" width="320" height="240"></canvas></div>
+  <label>Sensitivitas pukulan <input id="sens" type="range" min="1.5" max="7" step="0.1" value="3.5"></label>
+  <div id="camState">Mencari tubuhmu…</div>
+</div>
+
+<div id="overlay"><div class="card">
+  <h1>Pose Fighter</h1>
+  <p>Gerakkan badanmu di depan webcam, karakter 3D-mu bertarung.</p>
+  <ul>
+    <li><b>Pukul:</b> ayunkan tangan dengan cepat</li>
+    <li><b>Tangkis:</b> angkat kedua tangan di depan wajah</li>
+    <li><b>Maju / mundur:</b> condongkan badan ke kanan / kiri</li>
+  </ul>
+  <p>Keyboard (untuk uji coba): <b>A / D</b> gerak, <b>J</b> atau <b>Spasi</b> pukul, <b>K</b> tangkis.</p>
+  <div class="row" id="fileRow">
+    <label class="file">Pakai model GLB sendiri (opsional)<input id="glbInput" type="file" accept=".glb,.gltf"></label>
+  </div>
+  <div class="row">
+    <button id="startCam">Nyalakan kamera &amp; mulai</button>
+    <button id="startKey" class="alt">Mulai tanpa kamera</button>
+  </div>
+  <div id="status">Karakter bawaan siap.</div>
+</div></div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { FilesetResolver, PoseLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+
+const $ = id => document.getElementById(id);
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+
+/* ---------- scene ---------- */
+const renderer = new THREE.WebGLRenderer({canvas:$('scene'), antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14131f);
+scene.fog = new THREE.Fog(0x14131f, 8, 22);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
+function resize(){
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+scene.add(new THREE.HemisphereLight(0xcfc8ff, 0x201a2e, 1.1));
+const key = new THREE.DirectionalLight(0xfff0d0, 2.2); key.position.set(3,6,5); scene.add(key);
+const rim = new THREE.DirectionalLight(0xe0457b, 1.6); rim.position.set(-4,3,-5); scene.add(rim);
+
+const floor = new THREE.Mesh(new THREE.CircleGeometry(9,64),
+  new THREE.MeshStandardMaterial({color:0x1d1b2e, roughness:.9}));
+floor.rotation.x = -Math.PI/2; scene.add(floor);
+const grid = new THREE.GridHelper(18, 18, 0x3a3656, 0x2a2740); grid.position.y = .01; scene.add(grid);
+for(let i=-3;i<=3;i++){
+  const p = new THREE.Mesh(new THREE.BoxGeometry(.18,5+Math.abs(i)*.4,.18),
+    new THREE.MeshStandardMaterial({color:0x111,emissive:0xf2b134,emissiveIntensity:.35}));
+  p.position.set(i*2.2, (5+Math.abs(i)*.4)/2, -5); scene.add(p);
+}
+
+/* ---------- model ---------- */
+const HERO = {suit:0xf2c514, glove:0xc8242b, boot:0xc8242b, belt:0x15151b, cape:0xf4f4f4, hair:0x15110f, skin:0xd9a679, collar:0xf4f4f4, pads:true};
+const FOE  = {suit:0x2a2a38, glove:0x15151b, boot:0x15151b, belt:0x7b7b8c, cape:null, hair:0x8d8d96, skin:0xc99569, collar:0xf4f4f4, pads:false};
+
+function buildHero(c){
+  const mk = (col, rough=.6) => new THREE.MeshStandardMaterial({color:col, roughness:rough, emissive:0x000000});
+  const root = new THREE.Group();
+  const add = (parent, geo, mat, x=0, y=0, z=0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x,y,z); parent.add(m); return m; };
+  const suit = mk(c.suit), glove = mk(c.glove,.4), boot = mk(c.boot,.4), skin = mk(c.skin,.8),
+        hair = mk(c.hair,.9), belt = mk(c.belt,.5), white = mk(c.collar,.7), gold = mk(0xd4a72c,.3), dark = mk(0x111111);
+
+  add(root, new THREE.CapsuleGeometry(.19,.36,6,12), suit, 0,1.2,0).scale.set(1.3,1,.78);
+  add(root, new THREE.CylinderGeometry(.215,.215,.07,16), belt, 0,.98,0).scale.set(1.3,1,.8);
+  add(root, new THREE.CylinderGeometry(.05,.05,.03,16), gold, 0,.98,.17).rotation.x = Math.PI/2;
+  add(root, new THREE.CylinderGeometry(.09,.1,.06,16), white, 0,1.55,0);
+
+  const head = new THREE.Group(); head.position.set(0,1.72,0); root.add(head);
+  add(head, new THREE.SphereGeometry(.135,20,16), skin).scale.set(.92,1.08,1);
+  add(head, new THREE.SphereGeometry(.14,20,16,0,Math.PI*2,0,Math.PI*.55), hair, 0,.025,-.015).scale.set(.98,1.05,1.05);
+  add(head, new THREE.SphereGeometry(.014,8,8), dark, -.05,.02,.125);
+  add(head, new THREE.SphereGeometry(.014,8,8), dark, .05,.02,.125);
+
+  if(c.pads) [-1,1].forEach(s => {
+    add(root, new THREE.SphereGeometry(.1,12,10), white, s*.3,1.5,0).scale.set(1,.7,1);
+    add(root, new THREE.SphereGeometry(.03,8,8), dark, s*.3,1.55,.07);
+  });
+
+  const arms = [];
+  [-1,1].forEach(s => {
+    const up = new THREE.Group(); up.position.set(s*.3,1.5,0); root.add(up);
+    add(up, new THREE.CylinderGeometry(.06,.055,.3,10), suit, 0,-.15,0);
+    const fore = new THREE.Group(); fore.position.set(0,-.3,0); up.add(fore);
+    add(fore, new THREE.CylinderGeometry(.052,.045,.28,10), suit, 0,-.14,0);
+    add(fore, new THREE.CylinderGeometry(.056,.056,.12,10), glove, 0,-.23,0);
+    add(fore, new THREE.SphereGeometry(.07,12,10), glove, 0,-.32,0);
+    arms.push({up, fore});
+  });
+
+  const legs = [];
+  [-1,1].forEach(s => {
+    const leg = new THREE.Group(); leg.position.set(s*.11,.95,0); root.add(leg);
+    add(leg, new THREE.CylinderGeometry(.085,.07,.5,10), suit, 0,-.25,0);
+    add(leg, new THREE.CylinderGeometry(.085,.075,.45,10), boot, 0,-.72,0);
+    add(leg, new THREE.BoxGeometry(.13,.08,.26), boot, 0,-.92,.05);
+    legs.push(leg);
+  });
+
+  let cape = null;
+  if(c.cape){
+    cape = new THREE.Group(); cape.position.set(0,1.52,-.15); root.add(cape);
+    add(cape, new THREE.BoxGeometry(.75,1.35,.03), mk(c.cape,.8), 0,-.68,-.02);
+  }
+  return {root, arms, legs, cape, head};
+}
+
+function normalize(root){
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  root.scale.multiplyScalar(1.8 / size.y);
+  box.setFromObject(root);
+  const c = box.getCenter(new THREE.Vector3());
+  root.position.x -= c.x; root.position.z -= c.z; root.position.y -= box.min.y;
+  const wrap = new THREE.Group(); wrap.add(root); return wrap;
+}
+
+let template = null;   // diisi hanya jika kamu memilih file GLB sendiri
+let flip = 0;
+let fighters = [];
+
+function makeFighter(facing, enemy){
+  const pivot = new THREE.Group();
+  const mats = [];
+  let body, rig = null;
+  if(template){
+    body = SkeletonUtils.clone(template);
+    body.traverse(o => {
+      if(o.isMesh){
+        o.material = o.material.clone();
+        if(enemy && o.material.color) o.material.color.multiply(new THREE.Color(0xff8f9f));
+        if(o.material.emissive) mats.push(o.material);
+      }
+    });
+  } else {
+    rig = buildHero(enemy ? FOE : HERO);
+    body = rig.root;
+    body.traverse(o => { if(o.isMesh) mats.push(o.material); });
+  }
+  pivot.add(body); scene.add(pivot);
+  return {pivot, body, mats, facing, rig, lastX:0, mv:0};
+}
+function buildFighters(){
+  fighters.forEach(f => scene.remove(f.pivot));
+  fighters = [makeFighter(1, false), makeFighter(-1, true)];
+}
+function applyFlip(){ fighters.forEach(f => f.body.rotation.y = f.facing*Math.PI/2 + flip); }
+buildFighters(); applyFlip();
+
+async function useModel(url){
+  const gltf = await new GLTFLoader().loadAsync(url);
+  template = normalize(gltf.scene);
+  buildFighters(); applyFlip();
+}
+$('glbInput').addEventListener('change', async e => {
+  const file = e.target.files[0]; if(!file) return;
+  setStatus('Memuat ' + file.name + '…');
+  try{ await useModel(URL.createObjectURL(file)); setStatus('Model dimuat: ' + file.name); }
+  catch(err){ setStatus('Gagal memuat model: ' + err.message); }
+});
+$('flipBtn').addEventListener('click', () => { flip += Math.PI; applyFlip(); });
+function setStatus(t){ $('status').textContent = t; }
+
+/* ---------- input state ---------- */
+const input = { lean:0, block:false, punchReq:false };
+const keys = new Set();
+addEventListener('keydown', e => {
+  if(keys.has(e.code)) return; keys.add(e.code);
+  if(e.code==='KeyJ' || e.code==='Space'){ input.punchReq = true; e.preventDefault(); }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+const kbLean  = () => (keys.has('KeyD')||keys.has('ArrowRight') ? 1:0) - (keys.has('KeyA')||keys.has('ArrowLeft') ? 1:0);
+const kbBlock = () => keys.has('KeyK');
+
+/* ---------- MediaPipe ---------- */
+const video = $('video'), skel = $('skel'), sctx = skel.getContext('2d');
+let landmarker = null, lastVT = -1, tracking = false;
+let center = null, poseLean = 0;
+const prev = [null,null], speed = [0,0];
+let poseBlock = false, lastPunchAt = 0;
+
+async function startCamera(){
+  setStatus('Menyiapkan kamera dan model pose…');
+  const stream = await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'}, audio:false});
+  video.srcObject = stream; await video.play();
+  const fileset = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const opts = delegate => ({
+    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate},
+    runningMode:'VIDEO', numPoses:1
+  });
+  try{ landmarker = await PoseLandmarker.createFromOptions(fileset, opts('GPU')); }
+  catch{ landmarker = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
+  $('cam').style.display = 'block';
+}
+
+function drawSkeleton(lm){
+  sctx.clearRect(0,0,skel.width,skel.height);
+  if(!lm) return;
+  const P = i => [lm[i].x*skel.width, lm[i].y*skel.height];
+  sctx.strokeStyle = '#f2b134'; sctx.lineWidth = 3; sctx.fillStyle = '#fff';
+  [[11,12],[11,13],[13,15],[12,14],[14,16]].forEach(([a,b]) => {
+    sctx.beginPath(); sctx.moveTo(...P(a)); sctx.lineTo(...P(b)); sctx.stroke();
+  });
+  [0,11,12,13,14,15,16].forEach(i => { const [x,y]=P(i); sctx.beginPath(); sctx.arc(x,y,4,0,7); sctx.fill(); });
+}
+
+function handlePose(lm, now, dt){
+  drawSkeleton(lm);
+  if(!lm){ tracking = false; $('camState').textContent = 'Tubuh tidak terlihat. Mundur sedikit.'; return; }
+  tracking = true;
+  const [nose, ls, rs, lw, rw] = [lm[0], lm[11], lm[12], lm[15], lm[16]];
+  if(Math.min(ls.visibility, rs.visibility) < .5){ $('camState').textContent = 'Bahu belum terlihat jelas.'; return; }
+  const sw = Math.max(Math.hypot(ls.x-rs.x, ls.y-rs.y), .08);
+  const mid = {x:(ls.x+rs.x)/2, y:(ls.y+rs.y)/2, z:(ls.z+rs.z)/2};
+
+  if(center === null) center = mid.x;
+  // gambar kamera tidak dicerminkan: condong ke kanan pemain = x mengecil
+  poseLean += (clamp(-(mid.x-center)/0.12, -1, 1) - poseLean) * .35;
+
+  poseBlock = [lw,rw].every(w => w.visibility > .4 && Math.hypot(w.x-nose.x, w.y-nose.y) < sw*1.1);
+
+  [lw,rw].forEach((w,i) => {
+    // posisi relatif terhadap bahu agar gerak badan tidak dihitung sebagai pukulan
+    const cur = {x:(w.x-mid.x)/sw, y:(w.y-mid.y)/sw, z:(w.z-mid.z)/sw};
+    if(prev[i] && dt > 0){
+      const d = Math.hypot(cur.x-prev[i].x, cur.y-prev[i].y, cur.z-prev[i].z) / dt;
+      speed[i] = speed[i]*.5 + d*.5;
+    }
+    prev[i] = cur;
+    if(!poseBlock && w.visibility > .4 && speed[i] > +$('sens').value && now-lastPunchAt > 450){
+      lastPunchAt = now; input.punchReq = true;
+    }
+  });
+  $('camState').textContent = poseBlock ? 'Tangkis' : 'Terlacak';
+}
+
+/* ---------- game ---------- */
+const P = {x:-1.5, hp:100, punch:-1, hit:false, hurt:0, block:false, arm:0};
+const E = {x:1.5, hp:100, state:'approach', t:0, wait:.9, hurt:0, struck:false, arm:0};
+let phase = 'menu', shake = 0;
+const sparks = [];
+const sparkGeo = new THREE.BoxGeometry(.06,.06,.06);
+const sparkMat = new THREE.MeshBasicMaterial({color:0xf2b134});
+
+function toast(t, color){
+  const el = $('toast'); el.textContent = t; el.style.color = color || 'var(--ink)';
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+}
+function burst(x){
+  for(let i=0;i<10;i++){
+    const m = new THREE.Mesh(sparkGeo, sparkMat); m.position.set(x, 1.2, .2); scene.add(m);
+    sparks.push({m, v:new THREE.Vector3((Math.random()-.5)*3, Math.random()*3, (Math.random()-.5)*2), life:.5});
+  }
+}
+function updateBars(){
+  $('meBar').querySelector('.fill').style.width = Math.max(P.hp,0) + '%';
+  $('foeBar').querySelector('.fill').style.width = Math.max(E.hp,0) + '%';
+}
+function reset(){
+  Object.assign(P, {x:-1.5, hp:100, punch:-1, hit:false, hurt:0, block:false});
+  Object.assign(E, {x:1.5, hp:100, state:'approach', t:0, wait:.9, hurt:0, struck:false});
+  updateBars();
+}
+function hitEnemy(d){
+  E.hp -= d; E.hurt = .35; E.state = 'stagger'; E.t = 0; E.x += .25; burst(E.x); shake = .25; updateBars();
+  if(E.hp <= 0) end(true);
+}
+function hitPlayer(){
+  if(P.block){ P.hp -= 3; toast('DITANGKIS', '#f2b134'); shake = .08; }
+  else { P.hp -= 10; P.hurt = .35; P.x -= .3; P.punch = -1; burst(P.x); shake = .3; }
+  updateBars();
+  if(P.hp <= 0) end(false);
+}
+function end(win){
+  phase = 'ko'; toast(win ? 'MENANG!' : 'KALAH', win ? '#f2b134' : '#e0457b');
+  setTimeout(() => {
+    $('overlay').style.display = 'flex';
+    $('overlay').querySelector('h1').textContent = win ? 'Kamu menang' : 'Kamu kalah';
+    $('startKey').textContent = 'Main lagi';
+  }, 1400);
+}
+
+function update(dt, now){
+  // gabungkan input
+  const lean = clamp(poseLean + kbLean(), -1, 1);
+  P.block = (poseBlock || kbBlock()) && P.punch < 0 && P.hurt <= 0;
+  P.hurt = Math.max(0, P.hurt - dt); E.hurt = Math.max(0, E.hurt - dt);
+
+  const tx = clamp(-1.7 + lean, -3, E.x - .9);
+  P.x += (tx - P.x) * Math.min(1, dt*8);
+
+  if(input.punchReq && P.punch < 0 && P.hurt <= 0 && !P.block){ P.punch = 0; P.hit = false; P.arm ^= 1; }
+  input.punchReq = false;
+  if(P.punch >= 0){
+    P.punch += dt;
+    if(!P.hit && P.punch > .12){ P.hit = true; if(E.x - P.x <= 1.5) hitEnemy(8); else toast('MELESET', '#9b97b3'); }
+    if(P.punch > .4) P.punch = -1;
+  }
+
+  const dist = E.x - P.x;
+  switch(E.state){
+    case 'approach':
+      if(dist > 1.3) E.x -= dt*.9; else if(dist < 1.0) E.x += dt*.9;
+      E.wait -= dt;
+      if(E.wait <= 0 && dist < 1.6){ E.state = 'windup'; E.t = 0; E.arm ^= 1; }
+      break;
+    case 'windup': E.t += dt; if(E.t > .6){ E.state = 'strike'; E.t = 0; E.struck = false; } break;
+    case 'strike':
+      E.t += dt;
+      if(!E.struck && E.t > .1){ E.struck = true; if(E.x - P.x <= 1.5) hitPlayer(); else toast('MELESET', '#9b97b3'); }
+      if(E.t > .3){ E.state = 'recover'; E.t = 0; }
+      break;
+    case 'recover': E.t += dt; if(E.t > .6){ E.state = 'approach'; E.wait = .5 + Math.random()*.9; } break;
+    case 'stagger': E.t += dt; if(E.t > .4){ E.state = 'approach'; E.wait = .4 + Math.random()*.6; } break;
+  }
+  E.x = clamp(E.x, P.x + .8, 3.2);
+}
+
+const lerp = (a,b,k) => a + (b-a)*k;
+function animate(f, o, t, dt){
+  const {pivot, mats, facing, rig} = f;
+  pivot.position.set(o.x + facing*o.lunge, Math.sin(t*3 + (facing>0?0:1.5))*.015, 0);
+  pivot.rotation.z = facing * (o.back - o.fwd) * .3;
+  pivot.scale.y = 1 - o.crouch*.06;
+  mats.forEach(m => m.emissive.setRGB(o.glow, o.glow*.2, o.glow*.05));
+  f.mv += (Math.min(Math.abs(o.x - f.lastX)/Math.max(dt,.001), 3) - f.mv) * .2; f.lastX = o.x;
+  if(!rig) return;
+  rig.arms.forEach((a,i) => {
+    let u = lerp(-.6, -1.0, o.crouch), fo = lerp(-1.6, -2.1, o.crouch);   // siaga -> tangkis
+    if(i === o.arm){
+      u = lerp(u, .5, o.wind);   fo = lerp(fo, -1.1, o.wind);             // tarik ke belakang
+      u = lerp(u, -1.57, o.fwd); fo = lerp(fo, -.05, o.fwd);              // pukulan lurus
+    }
+    a.up.rotation.x = u; a.fore.rotation.x = fo;
+  });
+  const sw = Math.sin(t*9) * f.mv * .35;
+  rig.legs[0].rotation.x = sw; rig.legs[1].rotation.x = -sw;
+  if(rig.cape) rig.cape.rotation.x = .12 + Math.sin(t*2)*.03 + f.mv*.12 + o.fwd*.2;
+}
+
+/* ---------- loop ---------- */
+let last = performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt = Math.min((now-last)/1000, .05); last = now;
+
+  if(landmarker && video.readyState >= 2 && video.currentTime !== lastVT){
+    lastVT = video.currentTime;
+    const res = landmarker.detectForVideo(video, now);
+    handlePose(res.landmarks[0], now, dt);
+  }
+  if(phase === 'fight') update(dt, now);
+
+  const t = now/1000;
+  const pp = P.punch >= 0 ? Math.sin(Math.min(P.punch/.4,1)*Math.PI) : 0;
+  animate(fighters[0], {x:P.x, lunge:pp*.35, fwd:pp, back:P.block?1:(P.hurt>0?1:0), crouch:P.block?1:0,
+    wind:0, arm:P.arm, glow:P.hurt>0 ? P.hurt/.35 : 0}, t, dt);
+
+  const ew = E.state==='windup' ? Math.min(E.t/.3,1) : 0;
+  const es = E.state==='strike' ? Math.sin(Math.min(E.t/.3,1)*Math.PI) : 0;
+  animate(fighters[1], {x:E.x, lunge:es*.35, fwd:es, back:Math.max(ew, E.hurt>0?1:0), crouch:0,
+    wind:ew, arm:E.arm, glow: E.hurt>0 ? E.hurt/.35 : (E.state==='windup' ? .35 + .15*Math.sin(t*30) : 0)}, t, dt);
+
+  for(let i=sparks.length-1;i>=0;i--){
+    const s = sparks[i]; s.life -= dt; s.v.y -= 9*dt; s.m.position.addScaledVector(s.v, dt);
+    if(s.life <= 0){ scene.remove(s.m); sparks.splice(i,1); }
+  }
+  shake = Math.max(0, shake - dt);
+  const mx = (P.x + E.x)/2;
+  camera.position.set(mx*.5 + (Math.random()-.5)*shake*.3, 1.4 + (Math.random()-.5)*shake*.3, 5.6);
+  camera.lookAt(mx*.5, 1.0, 0);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
+
+/* ---------- start ---------- */
+function begin(){
+  reset(); center = poseLean = 0; center = null; poseLean = 0;
+  $('overlay').style.display = 'none'; $('flipBtn').style.display = 'block';
+  phase = 'ready'; toast('SIAP…');
+  setTimeout(() => { phase = 'fight'; toast('MULAI!', '#f2b134'); }, 1500);
+}
+$('startKey').addEventListener('click', begin);
+$('startCam').addEventListener('click', async () => {
+  try{ if(!landmarker) await startCamera(); begin(); }
+  catch(err){ setStatus('Kamera gagal: ' + err.message + '. Buka lewat http://localhost, bukan file://.'); }
+});
+</script>
+</body>
+</html>
